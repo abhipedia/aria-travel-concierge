@@ -8,10 +8,12 @@ your choice of **OpenAI** or **Anthropic (Claude)**.
 
 ## ✨ What it does
 
-- **Smart input form** — origin & destination (with currency auto-detection),
-  travel month, travelers, days, budget, accommodation tier, pace, travel vibes,
-  dietary preferences and "anything to avoid" — all rendered as friendly chip-style
-  pickers.
+- **Actionable trip inputs** — origin airport or city, destination country with up to
+  five ordered city/region stops, exact dates or a flexible departure window, trip
+  length, adults/children counts, budget, accommodation, pace, and interests.
+- **Explicit constraints** — food allergies are separate from dietary preferences;
+  travelers can also describe accessibility or mobility needs. AI suggestions do not
+  verify allergy or accessibility compatibility.
 - **First-timer vs. repeat-visitor personalization**
   - First-timers can pick **"Must-sees you don't want to miss"** for the chosen
     destination — Aria anchors the itinerary on those.
@@ -21,11 +23,18 @@ your choice of **OpenAI** or **Anthropic (Claude)**.
   Solo Thailand, Foodie France, Kiwi Adventure, Dubai Luxe) and a "Try an example"
   button.
 - **Structured and validated plans** — provider responses must match a versioned JSON
-  contract and include every requested day before they are shown.
+  contract and include every requested day before they are shown. Day cards include
+  activity timing, duration, location, travel-time estimates, and per-activity costs
+  when available.
+- **Editable itinerary** — remove, reorder, or replace activities; budget totals are
+  recalculated by the app. A replacement clears its old estimates. Edits are temporary
+  and are not saved after leaving the page.
+- **Text route overview** — shows the requested stop order without claiming a verified
+  route; no map or live routing provider is connected.
 - **Calculated budget check** — the app totals model-estimated flights, accommodation,
-  food, local transport, and activities, then adds a 10% buffer and compares the total
-  with the all-in budget. Missing estimates are shown as unknown; over-budget plans
-  are flagged rather than presented as feasible.
+  food, local transport, and per-activity costs, then adds a 10% buffer and compares
+  the total with the all-in budget. Missing estimates are shown as unknown; over-budget
+  plans are flagged rather than presented as feasible.
 - **Clear estimate status** — no live travel-data provider is currently configured.
   Recommendations and prices are AI-generated and must be independently verified.
 - **Provider usage telemetry** — records provider/model, request and schema-validation
@@ -167,9 +176,12 @@ Bound to the `Ai` section via `IOptions<AiOptions>`:
 - The all-in budget covers the whole party and includes international flights,
   accommodation, food, local transport, activities, and a 10% buffer. The buffer is
   calculated by the app and included within the entered maximum.
-- Trip submissions are sent to the configured AI provider. Aria does not persist trip
-  submissions in application storage; provider processing and retention are governed
-  by that provider's terms and settings. Operational logs exclude trip text and API keys.
+- Trip submissions, including dates, locations, budget, allergy, and accessibility
+  details, are sent to the configured AI provider. Aria does not persist trip
+  submissions or edits in application storage; provider processing and retention are
+  governed by that provider's terms and settings. Avoid names and diagnoses.
+  Operational logs exclude trip text and API keys.
+- Editing is limited to the current page; save/resume/share is not implemented.
 - Trip length is limited to 180 days. A response that is truncated or fails validation
   is not displayed as a complete itinerary.
 - Review privacy and provider terms for your jurisdiction before public deployment.

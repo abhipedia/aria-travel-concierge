@@ -135,7 +135,6 @@ public sealed class TripPlanParserTests
                 Accommodation = 20m,
                 Food = 20m,
                 LocalTransport = 10m,
-                Activities = 10m,
             },
         };
 
@@ -162,7 +161,16 @@ public sealed class TripPlanParserTests
                 Accommodation = 0m,
                 Food = 0m,
                 LocalTransport = 0m,
-                Activities = 0m,
+            },
+            Days = new List<TripPlanDay>
+            {
+                Draft().Days![0] with
+                {
+                    Activities = new List<TripPlanActivity>
+                    {
+                        new() { Description = "Visit a public museum.", EstimatedCost = 0m },
+                    },
+                },
             },
         };
 
@@ -177,9 +185,72 @@ public sealed class TripPlanParserTests
         Assert.Contains("usable cost estimate", result.Error, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Fact]
+    public void Parse_RejectsInvalidActivityTime()
+    {
+        var draft = Draft() with
+        {
+            Days = new List<TripPlanDay>
+            {
+                Draft().Days![0] with
+                {
+                    Activities = new List<TripPlanActivity>
+                    {
+                        new()
+                        {
+                            Description = "Visit a public museum.",
+                            StartTime = "25:90",
+                            EstimatedCost = 20m,
+                        },
+                    },
+                },
+            },
+        };
+
+        var result = _parser.Parse(
+            Serialize(draft),
+            expectedDays: 1,
+            budget: 200m,
+            currency: "USD",
+            trustedFacts: Array.Empty<TravelFact>());
+
+        Assert.False(result.Success);
+        Assert.Contains("invalid itinerary day", result.Error, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void Parse_LeavesActivityTotalUnknownWhenAnActivityCostIsUnknown()
+    {
+        var draft = Draft() with
+        {
+            Days = new List<TripPlanDay>
+            {
+                Draft().Days![0] with
+                {
+                    Activities = new List<TripPlanActivity>
+                    {
+                        new() { Description = "Visit a public museum.", EstimatedCost = null },
+                    },
+                },
+            },
+        };
+
+        var result = _parser.Parse(
+            Serialize(draft),
+            expectedDays: 1,
+            budget: 200m,
+            currency: "USD",
+            trustedFacts: Array.Empty<TravelFact>());
+
+        Assert.True(result.Success);
+        Assert.Null(result.Plan!.Costs.Activities);
+        Assert.Null(result.Plan.Costs.Total);
+        Assert.Null(result.Plan.Costs.WithinBudget);
+    }
+
     private static TripPlanDraft Draft() => new()
     {
-        SchemaVersion = 1,
+        SchemaVersion = 2,
         Summary = "A short, estimated trip plan.",
         Days = new List<TripPlanDay>
         {
@@ -187,7 +258,18 @@ public sealed class TripPlanParserTests
             {
                 DayNumber = 1,
                 Theme = "City center",
-                Activities = new List<string> { "Visit a public museum." },
+                Activities = new List<TripPlanActivity>
+                {
+                    new()
+                    {
+                        Description = "Visit a public museum.",
+                        Location = "City center",
+                        StartTime = "09:00",
+                        DurationMinutes = 90,
+                        TravelTimeMinutes = 15,
+                        EstimatedCost = 20m,
+                    },
+                },
             },
         },
         Costs = new TripPlanCostEstimate
@@ -196,7 +278,6 @@ public sealed class TripPlanParserTests
             Accommodation = 30m,
             Food = 20m,
             LocalTransport = 10m,
-            Activities = 20m,
         },
         Assumptions = new List<string> { "All costs cover the full party." },
         SourceReferences = new List<string>(),

@@ -1,4 +1,6 @@
 using System.ComponentModel.DataAnnotations;
+using System.Globalization;
+using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using TripPlannerV1.Services;
@@ -42,6 +44,21 @@ public class PlanTripModel : PageModel
     public string? AiModel { get; set; }
     public ValidatedTripPlan? Plan { get; set; }
     public bool HasIndependentSources { get; set; }
+    public IReadOnlyList<string> RouteStops { get; set; } = Array.Empty<string>();
+
+    [BindProperty]
+    public string? EditablePlanJson { get; set; }
+
+    [BindProperty]
+    public TripPlanEditContext? EditContext { get; set; }
+
+    [BindProperty]
+    public string? EditAction { get; set; }
+
+    [BindProperty]
+    public List<TripActivityEditInput> ActivityEdits { get; set; } = new();
+
+    public string? EditError { get; set; }
 
     public IReadOnlyList<string> Countries => _countries.Countries;
     public IReadOnlyDictionary<string, string> CountryCurrencyMap => _countries.Map;
@@ -62,10 +79,15 @@ public class PlanTripModel : PageModel
     public static readonly IReadOnlyList<string> AvailableDietaryPreferences = new[]
     {
         "Vegetarian", "Vegan", "Pescatarian", "Halal", "Kosher", "Jain",
-        "Gluten-free", "Dairy-free", "Nut allergy", "Shellfish allergy",
-        "Egg-free", "Soy allergy", "Sesame allergy",
+        "Gluten-free", "Dairy-free", "Egg-free",
         "Low-carb / keto", "Diabetic-friendly",
         "No pork", "No beef", "No alcohol",
+    };
+
+    public static readonly IReadOnlyList<string> AvailableFoodAllergies = new[]
+    {
+        "Peanuts", "Tree nuts", "Shellfish", "Fish", "Eggs", "Milk",
+        "Wheat", "Soy", "Sesame",
     };
 
     // Common activities/cuisines travelers ask to avoid. Free-form also supported via "Other".
@@ -80,12 +102,6 @@ public class PlanTripModel : PageModel
         "Self-driving abroad", "Cold weather", "Hot / humid weather",
         "High altitude", "Long road journeys",
         "Mosquito-heavy areas", "Group tours", "Early mornings",
-    };
-
-    public static readonly IReadOnlyList<string> TravelMonths = new[]
-    {
-        "Flexible", "January", "February", "March", "April", "May", "June",
-        "July", "August", "September", "October", "November", "December",
     };
 
     public static readonly IReadOnlyList<string> AccommodationTiers = new[]
@@ -135,6 +151,9 @@ public class PlanTripModel : PageModel
 
         Input.OriginCountry = origin;
         Input.DestinationCountry = destination;
+        Input.Days = Input.GetEffectiveDays();
+        Input.TravelMonth = Input.GetTravelMonth();
+        RouteStops = NormalizeStops(Input.DestinationStops);
         var currency = _countries.GetCurrency(origin);
         if (currency is null)
         {
@@ -187,22 +206,31 @@ public class PlanTripModel : PageModel
         var verifiedFacts = await _travelFacts.GetFactsAsync(new TravelFactQuery(
             Input.OriginCountry!,
             Input.DestinationCountry!,
-            Input.TravelMonth ?? "Flexible"), cancellationToken);
+            Input.TravelMonth), cancellationToken);
 
         var prompt = _promptBuilder.BuildPrompt(new TripPromptRequest(
             OriginCountry: Input.OriginCountry!,
+            DepartureLocation: Input.DepartureLocation,
             DestinationCountry: Input.DestinationCountry!,
+            DestinationStops: RouteStops,
             Budget: Input.Budget,
             Currency: currency,
             Days: Input.Days,
+            DateDescription: Input.GetDateDescription(),
             TravelTypes: Input.TravelTypes,
             IsFirstVisit: Input.IsFirstVisit,
-            Travelers: Input.Travelers,
-            TravelMonth: Input.TravelMonth ?? "Flexible",
+            Adults: Input.Adults,
+            Children: Input.Children,
+            TravelMonth: Input.TravelMonth,
             AccommodationTier: Input.AccommodationTier ?? "Mid-range (3-star)",
             Pace: Input.Pace ?? "Balanced",
             DietaryPreferences: Input.DietaryPreferences,
+            FoodAllergies: NormalizeStops(Input.FoodAllergies)
+                .Concat(SplitList(Input.FoodAllergiesOther))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList(),
             AvoidInterests: Input.AvoidInterests,
+            AccessibilityNeeds: Input.AccessibilityNeeds,
             VisitedPlaces: visitedPlaces,
             WantedPlaces: wantedPlaces,
             TrustedFacts: verifiedFacts));
@@ -221,6 +249,20 @@ public class PlanTripModel : PageModel
             if (parsed.Success)
             {
                 Plan = parsed.Plan;
+                EditablePlanJson = JsonSerializer.Serialize(parsed.Draft);
+                EditContext = new TripPlanEditContext
+                {
+                    OriginCountry = Input.OriginCountry,
+                    DestinationCountry = Input.DestinationCountry,
+                    Budget = Input.Budget,
+                    Days = Input.Days,
+                    TravelMonth = Input.TravelMonth,
+                    DateDescription = Input.GetDateDescription(),
+                    Adults = Input.Adults,
+                    Children = Input.Children,
+                    DepartureLocation = Input.DepartureLocation,
+                    RouteStops = RouteStops.ToList(),
+                };
                 HasIndependentSources = Plan!.Sources.Count > 0;
                 _logger.LogInformation(
                     "AI plan validated for {Provider}/{Model}: dayCount={DayCount}, sourceCount={SourceCount}, budgetStatus={BudgetStatus}",
@@ -254,7 +296,187 @@ public class PlanTripModel : PageModel
         return Page();
     }
 
-    public class TripInput
+    public async Task<IActionResult> OnPostEditAsync(CancellationToken cancellationToken)
+    {
+        ModelState.Clear();
+        if (EditContext is null || string.IsNullOrWhiteSpace(EditablePlanJson))
+        {
+            EditError = "The editable plan state was missing. Generate a new plan and try again.";
+            return Page();
+        }
+
+        var origin = Countries.FirstOrDefault(country =>
+            string.Equals(country, EditContext.OriginCountry?.Trim(), StringComparison.OrdinalIgnoreCase));
+        var destination = Countries.FirstOrDefault(country =>
+            string.Equals(country, EditContext.DestinationCountry?.Trim(), StringComparison.OrdinalIgnoreCase));
+        if (origin is null || destination is null ||
+            string.Equals(origin, destination, StringComparison.OrdinalIgnoreCase) ||
+            EditContext.Budget <= 0 ||
+            EditContext.Days is < 1 or > 180)
+        {
+            EditError = "The plan context is invalid. Generate a new plan and try again.";
+            return Page();
+        }
+
+        var stops = NormalizeStops(EditContext.RouteStops);
+        if (stops.Count > 5 || stops.Any(stop => stop.Length > 120))
+        {
+            EditError = "The route contains invalid stop information. Generate a new plan and try again.";
+            return Page();
+        }
+
+        var currency = _countries.GetCurrency(origin);
+        if (currency is null)
+        {
+            EditError = "The plan currency could not be determined. Generate a new plan and try again.";
+            return Page();
+        }
+
+        var travelMonth = string.IsNullOrWhiteSpace(EditContext.TravelMonth)
+            ? "Flexible"
+            : EditContext.TravelMonth;
+        var facts = await _travelFacts.GetFactsAsync(
+            new TravelFactQuery(origin, destination, travelMonth),
+            cancellationToken);
+        var current = _planParser.Parse(
+            EditablePlanJson,
+            EditContext.Days,
+            EditContext.Budget,
+            currency,
+            facts);
+        if (!current.Success || current.Draft is null)
+        {
+            EditError = current.Error ?? "The plan could not be validated. Generate a new plan and try again.";
+            return Page();
+        }
+
+        if (!TryParseEditAction(EditAction, out var action, out var dayIndex, out var activityIndex))
+        {
+            SetEditedPage(current.Plan!, current.Draft, origin, destination, currency, travelMonth, stops);
+            EditError = "That itinerary edit is not supported.";
+            return Page();
+        }
+
+        var replacementDescription = ActivityEdits
+            .FirstOrDefault(input => input.DayIndex == dayIndex && input.ActivityIndex == activityIndex)
+            ?.Description;
+        var edit = TripPlanEditor.Apply(
+            current.Draft,
+            action,
+            dayIndex,
+            activityIndex,
+            replacementDescription);
+        if (!edit.Success || edit.Draft is null)
+        {
+            SetEditedPage(current.Plan!, current.Draft, origin, destination, currency, travelMonth, stops);
+            EditError = edit.Error;
+            return Page();
+        }
+
+        var updatedJson = JsonSerializer.Serialize(edit.Draft);
+        var updated = _planParser.Parse(
+            updatedJson,
+            EditContext.Days,
+            EditContext.Budget,
+            currency,
+            facts);
+        if (!updated.Success || updated.Draft is null)
+        {
+            SetEditedPage(current.Plan!, current.Draft, origin, destination, currency, travelMonth, stops);
+            EditError = updated.Error ?? "The edit could not be validated. The previous plan was kept.";
+            return Page();
+        }
+
+        SetEditedPage(updated.Plan!, updated.Draft, origin, destination, currency, travelMonth, stops);
+        ResultMessage = "The itinerary was updated. Edits are temporary and will be lost when you leave this page.";
+        return Page();
+    }
+
+    private void SetEditedPage(
+        ValidatedTripPlan plan,
+        TripPlanDraft draft,
+        string origin,
+        string destination,
+        string currency,
+        string travelMonth,
+        IReadOnlyList<string> stops)
+    {
+        var budget = EditContext!.Budget;
+        var days = EditContext.Days;
+        var dateDescription = EditContext.DateDescription;
+        var adults = EditContext.Adults;
+        var children = EditContext.Children;
+        var departureLocation = EditContext.DepartureLocation;
+        Plan = plan;
+        EditablePlanJson = JsonSerializer.Serialize(draft);
+        EditContext = new TripPlanEditContext
+        {
+            OriginCountry = origin,
+            DestinationCountry = destination,
+            Budget = budget,
+            Days = days,
+            TravelMonth = travelMonth,
+            DateDescription = dateDescription,
+            Adults = adults,
+            Children = children,
+            DepartureLocation = departureLocation,
+            RouteStops = stops.ToList(),
+        };
+        RouteStops = stops;
+        AiProvider = "Edited plan";
+        AiModel = null;
+        HasIndependentSources = plan.Sources.Count > 0;
+    }
+
+    private static List<string> NormalizeStops(IEnumerable<string>? values) =>
+        values?
+            .Where(value => !string.IsNullOrWhiteSpace(value))
+            .Select(value => value.Trim())
+            .ToList() ?? new List<string>();
+
+    private static IEnumerable<string> SplitList(string? value) =>
+        string.IsNullOrWhiteSpace(value)
+            ? Array.Empty<string>()
+            : value.Split(new[] { ',', ';', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+    private static bool TryParseEditAction(
+        string? value,
+        out string action,
+        out int dayIndex,
+        out int activityIndex)
+    {
+        action = string.Empty;
+        dayIndex = -1;
+        activityIndex = -1;
+        var parts = value?.Split(':');
+        return parts is { Length: 3 } &&
+               int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out dayIndex) &&
+               int.TryParse(parts[2], NumberStyles.None, CultureInfo.InvariantCulture, out activityIndex) &&
+               (action = parts[0]) is "replace" or "remove" or "move-up" or "move-down";
+    }
+
+    public sealed class TripActivityEditInput
+    {
+        public int DayIndex { get; set; }
+        public int ActivityIndex { get; set; }
+        public string? Description { get; set; }
+    }
+
+    public sealed class TripPlanEditContext
+    {
+        public string? OriginCountry { get; set; }
+        public string? DestinationCountry { get; set; }
+        public decimal Budget { get; set; }
+        public int Days { get; set; }
+        public string? TravelMonth { get; set; }
+        public string? DateDescription { get; set; }
+        public int Adults { get; set; }
+        public int Children { get; set; }
+        public string? DepartureLocation { get; set; }
+        public List<string> RouteStops { get; set; } = new();
+    }
+
+    public class TripInput : IValidatableObject
     {
         [Required, Display(Name = "Origin country")]
         public string? OriginCountry { get; set; }
@@ -262,20 +484,55 @@ public class PlanTripModel : PageModel
         [Required, Display(Name = "Destination country")]
         public string? DestinationCountry { get; set; }
 
-        [Required, Range(1, 50, ErrorMessage = "Number of travelers must be between 1 and 50.")]
-        [Display(Name = "Number of travelers")]
-        public int Travelers { get; set; } = 1;
+        [StringLength(120)]
+        [Display(Name = "Departure airport or city (optional)")]
+        public string? DepartureLocation { get; set; }
+
+        [Display(Name = "Stops within the destination country (in order)")]
+        public List<string> DestinationStops { get; set; } = new()
+        {
+            string.Empty, string.Empty, string.Empty, string.Empty, string.Empty,
+        };
+
+        [Range(0, 50)]
+        [Display(Name = "Adults")]
+        public int Adults { get; set; } = 1;
+
+        [Range(0, 50)]
+        [Display(Name = "Children")]
+        public int Children { get; set; }
+
+        public int Travelers => Adults + Children;
 
         [Required, Range(1, double.MaxValue, ErrorMessage = "Budget must be greater than zero.")]
         [Display(Name = "Total budget")]
         public decimal Budget { get; set; }
 
-        [Required, Range(1, 180, ErrorMessage = "Trip length must be between 1 and 180 days.")]
-        [Display(Name = "Number of days")]
-        public int Days { get; set; }
+        [Required]
+        [Display(Name = "Date flexibility")]
+        public string DateMode { get; set; } = "Flexible";
 
-        [Required, Display(Name = "Travel month")]
-        public string? TravelMonth { get; set; } = "Flexible";
+        [DataType(DataType.Date)]
+        [Display(Name = "Start date")]
+        public DateOnly? StartDate { get; set; }
+
+        [DataType(DataType.Date)]
+        [Display(Name = "End date")]
+        public DateOnly? EndDate { get; set; }
+
+        [DataType(DataType.Date)]
+        [Display(Name = "Earliest departure")]
+        public DateOnly? EarliestDepartureDate { get; set; }
+
+        [DataType(DataType.Date)]
+        [Display(Name = "Latest departure")]
+        public DateOnly? LatestDepartureDate { get; set; }
+
+        [Range(1, 180, ErrorMessage = "Trip length must be between 1 and 180 days.")]
+        [Display(Name = "Trip length (days)")]
+        public int Days { get; set; } = 7;
+
+        public string TravelMonth { get; set; } = "Flexible";
 
         [Required, Display(Name = "Accommodation preference")]
         public string? AccommodationTier { get; set; } = "Mid-range (3-star)";
@@ -290,6 +547,17 @@ public class PlanTripModel : PageModel
 
         [Display(Name = "Dietary preferences / restrictions")]
         public List<string> DietaryPreferences { get; set; } = new();
+
+        [Display(Name = "Food allergies (safety-critical)")]
+        public List<string> FoodAllergies { get; set; } = new();
+
+        [StringLength(500)]
+        [Display(Name = "Other food allergies")]
+        public string? FoodAllergiesOther { get; set; }
+
+        [StringLength(1000)]
+        [Display(Name = "Accessibility or mobility needs")]
+        public string? AccessibilityNeeds { get; set; }
 
         [Display(Name = "Interests to avoid")]
         public List<string> AvoidInterests { get; set; } = new();
@@ -310,5 +578,97 @@ public class PlanTripModel : PageModel
         [Display(Name = "Other places you'd like to include (comma-separated)")]
         [StringLength(1000)]
         public string? WantedPlacesOther { get; set; }
+
+        public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+        {
+            if ((long)Adults + Children is < 1 or > 50)
+            {
+                yield return new ValidationResult(
+                    "Travel party must include between 1 and 50 adults and children combined.",
+                    new[] { nameof(Adults), nameof(Children) });
+            }
+
+            var stops = (DestinationStops ?? new List<string>())
+                .Where(stop => !string.IsNullOrWhiteSpace(stop))
+                .ToList();
+            if (stops.Count > 5)
+            {
+                yield return new ValidationResult("Enter no more than five destination stops.", new[] { nameof(DestinationStops) });
+            }
+            if (stops.Any(stop => stop.Trim().Length > 120))
+            {
+                yield return new ValidationResult("Each destination stop must be 120 characters or fewer.", new[] { nameof(DestinationStops) });
+            }
+            if (stops.Select(stop => stop.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Count() != stops.Count)
+            {
+                yield return new ValidationResult("Destination stops must be unique.", new[] { nameof(DestinationStops) });
+            }
+            if ((FoodAllergies ?? new List<string>()).Any(allergy =>
+                    !AvailableFoodAllergies.Contains(allergy, StringComparer.OrdinalIgnoreCase)))
+            {
+                yield return new ValidationResult("Choose food allergies from the available options.", new[] { nameof(FoodAllergies) });
+            }
+
+            if (DateMode == "Exact")
+            {
+                if (!StartDate.HasValue)
+                {
+                    yield return new ValidationResult("Enter a start date.", new[] { nameof(StartDate) });
+                }
+                if (!EndDate.HasValue)
+                {
+                    yield return new ValidationResult("Enter an end date.", new[] { nameof(EndDate) });
+                }
+                if (StartDate.HasValue && EndDate.HasValue)
+                {
+                    var exactDays = (EndDate.Value.ToDateTime(TimeOnly.MinValue) -
+                        StartDate.Value.ToDateTime(TimeOnly.MinValue)).Days + 1;
+                    if (exactDays is < 1 or > 180)
+                    {
+                        yield return new ValidationResult("Exact trip dates must span between 1 and 180 days.", new[] { nameof(EndDate) });
+                    }
+                }
+            }
+            else if (DateMode == "Flexible")
+            {
+                if (!EarliestDepartureDate.HasValue)
+                {
+                    yield return new ValidationResult("Enter the earliest possible departure date.", new[] { nameof(EarliestDepartureDate) });
+                }
+                if (!LatestDepartureDate.HasValue)
+                {
+                    yield return new ValidationResult("Enter the latest possible departure date.", new[] { nameof(LatestDepartureDate) });
+                }
+                if (EarliestDepartureDate.HasValue &&
+                    LatestDepartureDate.HasValue &&
+                    LatestDepartureDate.Value < EarliestDepartureDate.Value)
+                {
+                    yield return new ValidationResult("Latest departure must be on or after earliest departure.", new[] { nameof(LatestDepartureDate) });
+                }
+            }
+            else
+            {
+                yield return new ValidationResult("Choose exact dates or a flexible departure window.", new[] { nameof(DateMode) });
+            }
+        }
+
+        public int GetEffectiveDays() =>
+            DateMode == "Exact" && StartDate.HasValue && EndDate.HasValue
+                ? (EndDate.Value.ToDateTime(TimeOnly.MinValue) - StartDate.Value.ToDateTime(TimeOnly.MinValue)).Days + 1
+                : Days;
+
+        public string GetDateDescription() =>
+            DateMode == "Exact"
+                ? $"Exact dates: {StartDate:yyyy-MM-dd} to {EndDate:yyyy-MM-dd}"
+                : $"Flexible departure between {EarliestDepartureDate:yyyy-MM-dd} and {LatestDepartureDate:yyyy-MM-dd}; trip length {Days} days";
+
+        public string GetTravelMonth() =>
+            DateMode == "Exact" && StartDate.HasValue
+                ? StartDate.Value.ToString("MMMM", CultureInfo.InvariantCulture)
+                : EarliestDepartureDate.HasValue &&
+                  LatestDepartureDate.HasValue &&
+                  EarliestDepartureDate.Value.Month == LatestDepartureDate.Value.Month
+                    ? EarliestDepartureDate.Value.ToString("MMMM", CultureInfo.InvariantCulture)
+                    : "Flexible";
     }
 }
