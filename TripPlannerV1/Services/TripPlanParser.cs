@@ -100,6 +100,29 @@ public sealed class TripPlanParser : ITripPlanParser
             return TripPlanParseResult.Fail("The AI response did not include a cost estimate. Please try again.");
         }
 
+        var localTips = new List<TripPlanLocalTip>();
+        if (draft.LocalTips is not null)
+        {
+            if (draft.LocalTips.Count > 12 ||
+                draft.LocalTips.Any(tip =>
+                    tip is null ||
+                    string.IsNullOrWhiteSpace(tip.Category) ||
+                    tip.Category.Length > 40 ||
+                    string.IsNullOrWhiteSpace(tip.Suggestion) ||
+                    tip.Suggestion.Length > 500 ||
+                    tip.Location?.Length > 120))
+            {
+                return TripPlanParseResult.Fail("The AI response included invalid local-guide tips.");
+            }
+
+            localTips.AddRange(draft.LocalTips.Select(tip => tip with
+            {
+                Category = tip.Category.Trim(),
+                Suggestion = tip.Suggestion.Trim(),
+                Location = string.IsNullOrWhiteSpace(tip.Location) ? null : tip.Location.Trim(),
+            }));
+        }
+
         var sourceReferences = draft.SourceReferences;
         if (sourceReferences is null)
         {
@@ -203,6 +226,7 @@ public sealed class TripPlanParser : ITripPlanParser
         return TripPlanParseResult.Ok(new ValidatedTripPlan(
             draft.Summary.Trim(),
             days,
+            localTips,
             assumptions,
             sources,
             currency,

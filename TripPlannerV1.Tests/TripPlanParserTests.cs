@@ -40,6 +40,41 @@ public sealed class TripPlanParserTests
     }
 
     [Fact]
+    public void Parse_ReturnsDestinationSpecificLocalGuideTips()
+    {
+        var draft = Draft() with
+        {
+            LocalTips = new List<TripPlanLocalTip>
+            {
+                new()
+                {
+                    Category = "Eat",
+                    Suggestion = "Try the small neighborhood lunch counter and order the daily special.",
+                    Location = "Old market district",
+                },
+                new()
+                {
+                    Category = "Shop",
+                    Suggestion = "Browse the morning market before the tour buses arrive.",
+                    Location = "Central Market",
+                },
+            },
+        };
+
+        var result = _parser.Parse(
+            Serialize(draft),
+            expectedDays: 1,
+            budget: 200m,
+            currency: "USD",
+            trustedFacts: Array.Empty<TravelFact>());
+
+        Assert.True(result.Success);
+        Assert.Equal(2, result.Plan!.LocalTips.Count);
+        Assert.Contains(result.Plan.LocalTips, tip => tip.Category == "Eat");
+        Assert.Contains(result.Plan.LocalTips, tip => tip.Category == "Shop");
+    }
+
+    [Fact]
     public void Parse_RejectsIncompleteDayCount()
     {
         var result = _parser.Parse(

@@ -5,9 +5,17 @@ public sealed record TripPlanDraft
     public int SchemaVersion { get; init; }
     public string Summary { get; init; } = string.Empty;
     public List<TripPlanDay>? Days { get; init; }
+    public List<TripPlanLocalTip>? LocalTips { get; init; }
     public TripPlanCostEstimate? Costs { get; init; }
     public List<string>? Assumptions { get; init; }
     public List<string>? SourceReferences { get; init; }
+}
+
+public sealed record TripPlanLocalTip
+{
+    public string Category { get; init; } = string.Empty;
+    public string Suggestion { get; init; } = string.Empty;
+    public string? Location { get; init; }
 }
 
 public sealed record TripPlanDay
@@ -49,6 +57,7 @@ public sealed record TripPlanCostBreakdown(
 public sealed record ValidatedTripPlan(
     string Summary,
     IReadOnlyList<TripPlanDay> Days,
+    IReadOnlyList<TripPlanLocalTip> LocalTips,
     IReadOnlyList<string> Assumptions,
     IReadOnlyList<TravelFact> Sources,
     string Currency,
