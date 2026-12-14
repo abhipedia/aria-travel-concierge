@@ -11,12 +11,36 @@
 
 <div class="container">
     <section class="hero">
-        <span class="hero-eyebrow"><i class="bi bi-stars"></i> Meet Aria</span>
-        <h1>Where to next?</h1>
-        <p class="lead">
-            Share your preferences and constraints to get a structured trip outline with
-            clearly labeled AI-generated estimates and a calculated budget check.
-        </p>
+        <div class="hero-copy">
+            <span class="hero-eyebrow"><i class="bi bi-sunrise"></i> A little help for your next adventure</span>
+            <h1>Tell me what you're dreaming about.</h1>
+            <p class="lead">
+                I'm Aria. Share a place, a feeling, or a few must-haves and I'll shape them into a thoughtful first draft.
+                You stay in charge of what feels right.
+            </p>
+            <a class="hero-cta" href="#planTripForm">
+                <span>Let's start with the basics</span>
+                <i class="bi bi-arrow-down-right" aria-hidden="true"></i>
+            </a>
+            <p class="hero-footnote"><i class="bi bi-sparkle me-1" aria-hidden="true"></i>A starting point, not a booking. You can edit the plan and verify the details.</p>
+        </div>
+        <aside class="hero-conversation" aria-labelledby="ariaNoteTitle">
+            <div class="hero-note-heading">
+                <span class="hero-note-icon"><i class="bi bi-chat-heart" aria-hidden="true"></i></span>
+                <div>
+                    <span class="hero-note-kicker">A note from Aria</span>
+                    <strong id="ariaNoteTitle">No perfect plan needed.</strong>
+                </div>
+            </div>
+            <p id="ariaCompanionMessage" role="status" aria-live="polite">
+                Start anywhere—a country, a feeling, or one thing you'd love to do. We'll figure out the shape of the trip together.
+            </p>
+            <div class="hero-note-prompts" aria-label="Ideas to get started">
+                <span>A place</span>
+                <span>A feeling</span>
+                <span>A must-have</span>
+            </div>
+        </aside>
     </section>
 
     <div class="row justify-content-center">
@@ -33,8 +57,28 @@
                 </div>
             }
 
+                @if (!string.IsNullOrEmpty(Model.EditError))
+                {
+                    <div class="alert alert-warning" role="alert">@Model.EditError</div>
+                }
+
             @if (Model.Plan is not null)
             {
+                    <form method="post" asp-page-handler="Edit" id="editPlanForm">
+                        <input type="hidden" asp-for="EditablePlanJson" />
+                        <input type="hidden" name="EditContext.OriginCountry" value="@Model.EditContext!.OriginCountry" />
+                        <input type="hidden" name="EditContext.DestinationCountry" value="@Model.EditContext.DestinationCountry" />
+                        <input type="hidden" name="EditContext.Budget" value="@Model.EditContext.Budget" />
+                        <input type="hidden" name="EditContext.Days" value="@Model.EditContext.Days" />
+                        <input type="hidden" name="EditContext.TravelMonth" value="@Model.EditContext.TravelMonth" />
+                        <input type="hidden" name="EditContext.DateDescription" value="@Model.EditContext.DateDescription" />
+                        <input type="hidden" name="EditContext.Adults" value="@Model.EditContext.Adults" />
+                        <input type="hidden" name="EditContext.Children" value="@Model.EditContext.Children" />
+                        <input type="hidden" name="EditContext.DepartureLocation" value="@Model.EditContext.DepartureLocation" />
+                        @foreach (var stop in Model.EditContext.RouteStops)
+                        {
+                            <input type="hidden" name="EditContext.RouteStops" value="@stop" />
+                        }
                 <div class="card plan-card mb-4">
                     <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
                         <span class="d-inline-flex align-items-center gap-2">
@@ -52,6 +96,7 @@
                         <div class="alert alert-warning" role="note">
                             AI-generated suggestions and cost estimates are not independently verified.
                             Confirm prices, entry rules, opening hours, availability, and safety information before booking or travel.
+                            Food allergy and accessibility compatibility are not verified; confirm directly with providers.
                             @if (!Model.HasIndependentSources)
                             {
                                 <span>No independent travel-data sources are currently connected.</span>
@@ -59,6 +104,30 @@
                         </div>
                         <h2 class="h4">Trip overview</h2>
                         <p>@Model.Plan.Summary</p>
+                        <p class="small text-muted">
+                            @Model.EditContext!.DateDescription
+                            · @Model.EditContext.Adults adult(s), @Model.EditContext.Children child(ren)
+                            @if (!string.IsNullOrWhiteSpace(Model.EditContext.DepartureLocation))
+                            {
+                                <span>· Departing from @Model.EditContext.DepartureLocation</span>
+                            }
+                        </p>
+
+                        <h2 class="h4 mt-4">Route overview</h2>
+                        @if (Model.RouteStops.Count > 0)
+                        {
+                            <p class="small text-muted">Requested stop order in @Model.EditContext!.DestinationCountry. This is not a verified route; no live map or routing service is connected.</p>
+                            <ol>
+                                @foreach (var stop in Model.RouteStops)
+                                {
+                                    <li>@stop</li>
+                                }
+                            </ol>
+                        }
+                        else
+                        {
+                            <p class="small text-muted">Country-level plan for @Model.EditContext!.DestinationCountry. Add city or region stops to request a specific route order.</p>
+                        }
 
                         <h2 class="h4 mt-4">Budget estimate (@Model.Plan.Currency)</h2>
                         <p class="small text-muted">Amounts are estimates for the whole party. The 10% buffer is included within the all-in budget.</p>
@@ -93,18 +162,56 @@
                         }
 
                         <h2 class="h4 mt-4">Day-by-day outline</h2>
-                        @foreach (var day in Model.Plan.Days)
+                        @for (var dayIndex = 0; dayIndex < Model.Plan.Days.Count; dayIndex++)
                         {
+                            var day = Model.Plan.Days[dayIndex];
                             <section class="mb-3">
                                 <h3 class="h5">Day @day.DayNumber — @day.Theme</h3>
-                                <ul>
-                                    @foreach (var activity in day.Activities)
+                                <div class="list-group">
+                                    @for (var activityIndex = 0; activityIndex < day.Activities.Count; activityIndex++)
                                     {
-                                        <li>@activity</li>
+                                        var activity = day.Activities[activityIndex];
+                                        var editIndex = Model.Plan.Days.Take(dayIndex).Sum(previous => previous.Activities.Count) + activityIndex;
+                                        <div class="list-group-item">
+                                            <input type="hidden" name="ActivityEdits[@editIndex].DayIndex" value="@dayIndex" />
+                                            <input type="hidden" name="ActivityEdits[@editIndex].ActivityIndex" value="@activityIndex" />
+                                            <div class="row g-2 align-items-start">
+                                                <div class="col-lg-7">
+                                                    <label class="form-label small" for="activity_@(dayIndex)_@(activityIndex)">Activity</label>
+                                                    <input class="form-control" id="activity_@(dayIndex)_@(activityIndex)"
+                                                           name="ActivityEdits[@editIndex].Description" value="@activity.Description"
+                                                           maxlength="300" />
+                                                    <div class="small text-muted mt-2">
+                                                        @(activity.Location ?? "Location not specified")
+                                                        · @(activity.StartTime is null ? "Time not estimated" : $"Local time {activity.StartTime}")
+                                                        @if (activity.DurationMinutes.HasValue)
+                                                        {
+                                                            <span>· @activity.DurationMinutes min</span>
+                                                        }
+                                                        · @(activity.TravelTimeMinutes.HasValue ? $"About {activity.TravelTimeMinutes} min travel" : "Travel time not estimated")
+                                                        · @FormatCost(activity.EstimatedCost, Model.Plan.Currency)
+                                                    </div>
+                                                </div>
+                                                <div class="col-lg-5 d-flex flex-wrap gap-2 align-items-end">
+                                                    <button type="submit" class="btn btn-sm btn-outline-primary"
+                                                            name="EditAction" value="replace:@dayIndex:@activityIndex">Replace</button>
+                                                    <button type="submit" class="btn btn-sm btn-outline-secondary"
+                                                            name="EditAction" value="move-up:@dayIndex:@activityIndex"
+                                                            disabled="@(activityIndex == 0)">Move up</button>
+                                                    <button type="submit" class="btn btn-sm btn-outline-secondary"
+                                                            name="EditAction" value="move-down:@dayIndex:@activityIndex"
+                                                            disabled="@(activityIndex == day.Activities.Count - 1)">Move down</button>
+                                                    <button type="submit" class="btn btn-sm btn-outline-danger"
+                                                            name="EditAction" value="remove:@dayIndex:@activityIndex"
+                                                            disabled="@(day.Activities.Count == 1)">Remove</button>
+                                                </div>
+                                            </div>
+                                        </div>
                                     }
-                                </ul>
+                                </div>
                             </section>
                         }
+                        <p class="small text-muted">Replacing an activity clears its timing, location, travel-time, and cost estimates. Edits are temporary and are not saved after leaving this page.</p>
 
                         @if (Model.Plan.Assumptions.Count > 0)
                         {
@@ -133,6 +240,7 @@
                         }
                     </div>
                 </div>
+                </form>
             }
             else if (!string.IsNullOrEmpty(Model.AiError))
             {
@@ -149,27 +257,27 @@
             <form method="post" novalidate id="planTripForm">
                 <div asp-validation-summary="ModelOnly" class="text-danger"></div>
 
-                <!-- How it works -->
-                <section class="how-it-works" aria-label="How it works">
+                <!-- A friendly guide -->
+                <section class="how-it-works" aria-label="How we'll plan together">
                     <div class="how-step">
-                        <span class="how-step-num">1</span>
+                        <span class="how-step-num">01</span>
                         <div>
-                            <strong>Tell Aria the basics</strong>
-                            <p>Where, when, who, and how much.</p>
+                            <strong>Start with a spark</strong>
+                            <p>A place or a rough idea is plenty.</p>
                         </div>
                     </div>
                     <div class="how-step">
-                        <span class="how-step-num">2</span>
+                        <span class="how-step-num">02</span>
                         <div>
-                            <strong>Pick your vibe</strong>
-                            <p>Travel style, food, and what to avoid.</p>
+                            <strong>Tell me what matters</strong>
+                            <p>Your people, pace, budget, and must-haves.</p>
                         </div>
                     </div>
                     <div class="how-step">
-                        <span class="how-step-num">3</span>
+                        <span class="how-step-num">03</span>
                         <div>
-                            <strong>Get a bespoke itinerary</strong>
-                            <p>Aria checks the response before showing a complete plan.</p>
+                            <strong>Make it feel like yours</strong>
+                            <p>Review the outline and change any activity.</p>
                         </div>
                     </div>
                 </section>
@@ -179,11 +287,11 @@
                     <div class="section-head">
                         <span class="section-icon"><i class="bi bi-lightning-charge"></i></span>
                         <div>
-                            <h2 class="section-title">Not sure where to start?</h2>
-                            <p class="section-sub">Pick a preset — we'll fill the form with sensible defaults you can tweak.</p>
+                            <h2 class="section-title">Want a little inspiration?</h2>
+                            <p class="section-sub">Choose a starting spark. Every detail is yours to change.</p>
                         </div>
                         <button type="button" class="btn btn-sm btn-outline-secondary ms-auto" id="tryExampleBtn">
-                            <i class="bi bi-magic me-1"></i>Try an example
+                            <i class="bi bi-shuffle me-1"></i>Surprise me
                         </button>
                     </div>
                     <div class="d-flex flex-wrap gap-2">
@@ -216,7 +324,7 @@
 
                 <div class="alert alert-info d-flex align-items-start gap-2 small py-2" role="note">
                     <i class="bi bi-shield-lock fs-6"></i>
-                    <div>Your inputs are sent to a third-party AI provider (OpenAI or Anthropic) to generate the itinerary. Please don't enter personal or sensitive information.</div>
+                    <div>Trip details you enter—including dates, locations, budget, food allergies, and accessibility needs—are sent to the configured AI provider (OpenAI or Anthropic) for this request. Aria does not save trip plans after you leave this page; provider processing follows that provider's data practices. Avoid names and diagnoses, and enter only details needed for planning.</div>
                 </div>
 
                 <!-- Where -->
@@ -224,15 +332,15 @@
                     <div class="section-head">
                         <span class="section-icon"><i class="bi bi-geo-alt"></i></span>
                         <div>
-                            <h2 class="section-title">Where are you going?</h2>
-                            <p class="section-sub">We use your origin to set the right currency.</p>
+                            <h2 class="section-title">Where are we headed?</h2>
+                            <p class="section-sub">A country is enough to begin; add city or region stops if you have them in mind.</p>
                         </div>
                     </div>
 
                     <div class="row">
                         <div class="col-md-6 mb-3">
                             <label asp-for="Input.OriginCountry" class="form-label required">
-                                Flying from
+                                Your home country
                                 <i class="bi bi-info-circle text-muted ms-1" tabindex="0" data-bs-toggle="tooltip"
                                    title="Used to set your home currency and estimate flight cost &amp; duration."></i>
                             </label>
@@ -245,7 +353,7 @@
                             <label asp-for="Input.DestinationCountry" class="form-label required">
                                 Heading to
                                 <i class="bi bi-info-circle text-muted ms-1" tabindex="0" data-bs-toggle="tooltip"
-                                   title="The country you want Aria to plan. Pick one country at a time for the best results."></i>
+                                   title="Choose one country for a quick-start plan, then add optional city or region stops below."></i>
                             </label>
                             <input asp-for="Input.DestinationCountry" id="DestinationCountry" class="form-control"
                                    list="countryList" autocomplete="off" placeholder="e.g. Japan" />
@@ -259,6 +367,29 @@
                             }
                         </datalist>
                     </div>
+                    <div class="row">
+                        <div class="col-md-6 mb-3">
+                            <label asp-for="Input.DepartureLocation" class="form-label">Departure airport or city (optional)</label>
+                            <input asp-for="Input.DepartureLocation" class="form-control" maxlength="120"
+                                   placeholder="e.g. SFO or San Francisco" />
+                            <span asp-validation-for="Input.DepartureLocation" class="text-danger small"></span>
+                        </div>
+                        <div class="col-md-6 mb-3">
+                            <label class="form-label">City or region stops (optional)</label>
+                            <p class="form-text mt-0">Enter up to five stops within the destination country, in the order you want to visit them. Leave blank for a country-level plan.</p>
+                        </div>
+                    </div>
+                    <div class="row">
+                        @for (var stopIndex = 0; stopIndex < 5; stopIndex++)
+                        {
+                            <div class="col-md-4 mb-3">
+                                <label asp-for="Input.DestinationStops[stopIndex]" class="form-label">Stop @(stopIndex + 1)</label>
+                                <input asp-for="Input.DestinationStops[stopIndex]" class="form-control" maxlength="120"
+                                       placeholder="e.g. Kyoto" />
+                                <span asp-validation-for="Input.DestinationStops[stopIndex]" class="text-danger small"></span>
+                            </div>
+                        }
+                    </div>
                 </section>
 
                 <!-- When & how long -->
@@ -267,34 +398,65 @@
                         <span class="section-icon"><i class="bi bi-calendar3"></i></span>
                         <div>
                             <h2 class="section-title">When &amp; how long?</h2>
-                            <p class="section-sub">Helps Aria pick the right season, weather and crowd level.</p>
+                            <p class="section-sub">Pick the dates you know, or leave room for flexibility. Either way, we'll shape the length around you.</p>
                         </div>
                     </div>
 
                     <div class="row">
                         <div class="col-md-4 mb-3">
-                            <label asp-for="Input.Travelers" class="form-label">Travelers</label>
-                            <input asp-for="Input.Travelers" type="number" min="1" max="50" class="form-control" />
-                            <span asp-validation-for="Input.Travelers" class="text-danger small"></span>
+                            <label asp-for="Input.Adults" class="form-label">Adults</label>
+                            <input asp-for="Input.Adults" type="number" min="0" max="50" class="form-control" />
+                            <span asp-validation-for="Input.Adults" class="text-danger small"></span>
                         </div>
-
+                        <div class="col-md-4 mb-3">
+                            <label asp-for="Input.Children" class="form-label">Children</label>
+                            <input asp-for="Input.Children" type="number" min="0" max="50" class="form-control" />
+                            <span asp-validation-for="Input.Children" class="text-danger small"></span>
+                        </div>
+                        <div class="col-md-4 mb-3">
+                            <label asp-for="Input.DateMode" class="form-label">Date flexibility</label>
+                            <select asp-for="Input.DateMode" id="tripDateMode" class="form-select">
+                                <option value="Flexible">Flexible departure window</option>
+                                <option value="Exact">Exact travel dates</option>
+                            </select>
+                            <span asp-validation-for="Input.DateMode" class="text-danger small"></span>
+                        </div>
+                    </div>
+                    <fieldset id="flexibleDateFields" disabled="@(Model.Input.DateMode == "Exact")"
+                              class="row @(Model.Input.DateMode == "Exact" ? "d-none" : string.Empty)">
+                        <legend class="h6">Flexible dates</legend>
+                        <div class="col-md-4 mb-3">
+                            <label asp-for="Input.EarliestDepartureDate" class="form-label">Earliest departure</label>
+                            <input asp-for="Input.EarliestDepartureDate" type="date" class="form-control" />
+                            <span asp-validation-for="Input.EarliestDepartureDate" class="text-danger small"></span>
+                        </div>
+                        <div class="col-md-4 mb-3">
+                            <label asp-for="Input.LatestDepartureDate" class="form-label">Latest departure</label>
+                            <input asp-for="Input.LatestDepartureDate" type="date" class="form-control" />
+                            <span asp-validation-for="Input.LatestDepartureDate" class="text-danger small"></span>
+                        </div>
                         <div class="col-md-4 mb-3">
                             <label asp-for="Input.Days" class="form-label">Trip length (days)</label>
                             <input asp-for="Input.Days" type="number" min="1" max="180" class="form-control" />
                             <span asp-validation-for="Input.Days" class="text-danger small"></span>
                         </div>
-
-                        <div class="col-md-4 mb-3">
-                            <label asp-for="Input.TravelMonth" class="form-label">Travel month</label>
-                            <select asp-for="Input.TravelMonth" class="form-select">
-                                @foreach (var m in TripPlannerV1.Pages.PlanTripModel.TravelMonths)
-                                {
-                                    <option value="@m">@m</option>
-                                }
-                            </select>
-                            <span asp-validation-for="Input.TravelMonth" class="text-danger small"></span>
+                    </fieldset>
+                    <fieldset id="exactDateFields" disabled="@(Model.Input.DateMode != "Exact")"
+                              class="row @(Model.Input.DateMode != "Exact" ? "d-none" : string.Empty)">
+                        <legend class="h6">Exact dates</legend>
+                        <div class="col-md-6 mb-3">
+                            <label asp-for="Input.StartDate" class="form-label">Start date</label>
+                            <input asp-for="Input.StartDate" type="date" class="form-control" />
+                            <span asp-validation-for="Input.StartDate" class="text-danger small"></span>
                         </div>
-                    </div>
+                        <div class="col-md-6 mb-3">
+                            <label asp-for="Input.EndDate" class="form-label">End date (inclusive)</label>
+                            <input asp-for="Input.EndDate" type="date" class="form-control" />
+                            <span asp-validation-for="Input.EndDate" class="text-danger small"></span>
+                        </div>
+                        <input asp-for="Input.Days" type="hidden" />
+                        <p id="exactTripLengthSummary" class="form-text">Trip length is calculated from these dates.</p>
+                    </fieldset>
                 </section>
 
                 <!-- Budget & comfort -->
@@ -302,8 +464,8 @@
                     <div class="section-head">
                         <span class="section-icon"><i class="bi bi-wallet2"></i></span>
                         <div>
-                            <h2 class="section-title">Budget &amp; comfort</h2>
-                            <p class="section-sub">All-inclusive total for everyone — flights, stay, food, transport, activities.</p>
+                            <h2 class="section-title">What feels comfortable?</h2>
+                            <p class="section-sub">Set one all-in budget for everyone travelling—I'll show where the estimate goes.</p>
                         </div>
                     </div>
 
@@ -348,8 +510,8 @@
                     <div class="section-head">
                         <span class="section-icon"><i class="bi bi-palette"></i></span>
                         <div>
-                            <h2 class="section-title">What's your travel vibe? <span class="required-dot" title="Required"></span></h2>
-                            <p class="section-sub">Mix and match freely — e.g. Foodie + Adventure + Relaxation. Tip: 2–4 picks usually beat 8.</p>
+                            <h2 class="section-title">What do you want this trip to feel like? <span class="required-dot" title="Required"></span></h2>
+                            <p class="section-sub">Choose a few that sound like you. A couple of clues can make the outline feel more personal.</p>
                         </div>
                     </div>
 
@@ -373,7 +535,7 @@
                         <span class="section-icon"><i class="bi bi-egg-fried"></i></span>
                         <div>
                             <h2 class="section-title">Dietary preferences</h2>
-                            <p class="section-sub">Optional — we'll only suggest restaurants that fit.</p>
+                            <p class="section-sub">Optional food preferences. Add allergies in the separate safety-critical section.</p>
                         </div>
                     </div>
 
@@ -390,13 +552,57 @@
                     </div>
                 </section>
 
+                <!-- Food allergies -->
+                <section class="section-card">
+                    <div class="section-head">
+                        <span class="section-icon"><i class="bi bi-exclamation-triangle"></i></span>
+                        <div>
+                            <h2 class="section-title">Anything I should be careful about?</h2>
+                            <p class="section-sub">Tell me about food allergies. I'll flag them in the plan, but please confirm safety directly with each restaurant or provider.</p>
+                        </div>
+                    </div>
+                    <div class="chip-group">
+                        @foreach (var allergy in TripPlannerV1.Pages.PlanTripModel.AvailableFoodAllergies)
+                        {
+                            var allergyId = "allergy_" + allergy.Replace(' ', '_');
+                            var checkedAttr = Model.Input.FoodAllergies.Contains(allergy) ? "checked" : null;
+                            <div class="form-check form-check-inline">
+                                <input class="form-check-input" type="checkbox" name="Input.FoodAllergies"
+                                       value="@allergy" id="@allergyId" @checkedAttr />
+                                <label class="form-check-label" for="@allergyId">@allergy</label>
+                            </div>
+                        }
+                    </div>
+                    <div class="mt-3">
+                        <label asp-for="Input.FoodAllergiesOther" class="form-label">Other allergies (optional)</label>
+                        <textarea asp-for="Input.FoodAllergiesOther" class="form-control" rows="2" maxlength="500"></textarea>
+                        <span asp-validation-for="Input.FoodAllergiesOther" class="text-danger small"></span>
+                    </div>
+                </section>
+
+                <!-- Accessibility -->
+                <section class="section-card">
+                    <div class="section-head">
+                        <span class="section-icon"><i class="bi bi-universal-access"></i></span>
+                        <div>
+                            <h2 class="section-title">What would make getting around easier?</h2>
+                            <p class="section-sub">Share practical access or mobility needs so the outline can account for them.</p>
+                        </div>
+                    </div>
+                    <label asp-for="Input.AccessibilityNeeds" class="form-label">What should the plan account for?</label>
+                    <textarea asp-for="Input.AccessibilityNeeds" class="form-control" rows="3" maxlength="1000"
+                              placeholder="Describe only the planning needs; don't include names or diagnoses."></textarea>
+                    <span asp-validation-for="Input.AccessibilityNeeds" class="text-danger small"></span>
+                    <p class="form-text">Access details aren't independently verified unless a source is shown—check directly with each venue.</p>
+                </section>
+
                 <!-- Avoid -->
                 <section class="section-card">
                     <div class="section-head">
                         <span class="section-icon"><i class="bi bi-slash-circle"></i></span>
                         <div>
-                            <h2 class="section-title">Anything to avoid?</h2>
-                            <p class="section-sub">Hard exclusions — Aria won't suggest these at all.</p>
+                            <h2 class="section-title">Anything you'd rather skip?</h2>
+                            <p class="section-sub">I'll treat these as hard exclusions, not just preferences.</p>
                         </div>
                     </div>
 
@@ -419,8 +625,8 @@
                     <div class="section-head">
                         <span class="section-icon"><i class="bi bi-stars"></i></span>
                         <div>
-                            <h2 class="section-title">Make it personal</h2>
-                            <p class="section-sub">First-timers get iconic must-sees; repeat visitors get hidden gems.</p>
+                            <h2 class="section-title">Have you been before?</h2>
+                            <p class="section-sub">Tell me what you'd love to revisit—or what you'd rather leave for another time.</p>
                         </div>
                     </div>
 
@@ -492,7 +698,7 @@
                 <div class="d-flex flex-wrap align-items-center gap-2 mt-4">
                     <button type="submit" class="btn btn-primary btn-lg" id="planTripSubmit">
                         <span class="spinner-border spinner-border-sm me-2 d-none" id="planTripSpinner" role="status" aria-hidden="true"></span>
-                        <span id="planTripSubmitLabel"><i class="bi bi-magic me-1"></i> Plan my trip</span>
+                        <span id="planTripSubmitLabel"><i class="bi bi-stars me-1"></i> Ask Aria for a first draft</span>
                     </button>
                     <button type="reset" class="btn btn-outline-secondary"><i class="bi bi-arrow-counterclockwise me-1"></i>Reset</button>
                     <span class="form-text ms-auto"><i class="bi bi-hourglass-split me-1"></i>AI calls usually take 10–30 seconds — please don't refresh.</span>
@@ -509,6 +715,73 @@
 @section Scripts {
     <partial name="_ValidationScriptsPartial" />
     <script>
+        (function () {
+            const message = document.getElementById('ariaCompanionMessage');
+            const destination = document.getElementById('DestinationCountry');
+            const stops = Array.from(document.querySelectorAll('input[name^="Input.DestinationStops["]'));
+            const interests = Array.from(document.querySelectorAll('input[name="Input.TravelTypes"]'));
+            if (!message || !destination) return;
+
+            function updateMessage() {
+                const country = (destination.value || '').trim();
+                const routeStops = stops.map(input => input.value.trim()).filter(Boolean);
+                const travelStyles = interests.filter(input => input.checked).map(input => input.value);
+
+                if (!country) {
+                    message.textContent = "Start anywhere—a country, a feeling, or one thing you'd love to do. We'll figure out the shape of the trip together.";
+                } else if (routeStops.length > 0) {
+                    const route = routeStops.slice(0, 2).join(' → ') +
+                        (routeStops.length > 2 ? ` + ${routeStops.length - 2} more` : '');
+                    message.textContent = `A first look at ${country} is taking shape. I'll keep ${route} in the order you picked.`;
+                } else if (travelStyles.length > 0) {
+                    message.textContent = `${country} with a little ${travelStyles.slice(0, 2).join(' and ')}—that's a lovely direction. What else would make it feel like yours?`;
+                } else {
+                    message.textContent = `${country}—that's a lovely place to begin. Add a few stops, or tell me what you'd like the days to feel like.`;
+                }
+            }
+
+            [destination, ...stops].forEach(input => {
+                input.addEventListener('input', updateMessage);
+                input.addEventListener('change', updateMessage);
+            });
+            interests.forEach(input => input.addEventListener('change', updateMessage));
+            updateMessage();
+        })();
+
+        (function () {
+            const mode = document.getElementById('tripDateMode');
+            const flexible = document.getElementById('flexibleDateFields');
+            const exact = document.getElementById('exactDateFields');
+            const start = document.getElementById('Input_StartDate');
+            const end = document.getElementById('Input_EndDate');
+            const summary = document.getElementById('exactTripLengthSummary');
+            if (!mode || !flexible || !exact) return;
+
+            function update() {
+                const exactSelected = mode.value === 'Exact';
+                flexible.disabled = exactSelected;
+                exact.disabled = !exactSelected;
+                flexible.classList.toggle('d-none', exactSelected);
+                exact.classList.toggle('d-none', !exactSelected);
+
+                if (start && end && summary && start.value && end.value) {
+                    const startDate = new Date(start.value + 'T00:00:00');
+                    const endDate = new Date(end.value + 'T00:00:00');
+                    const days = Math.round((endDate - startDate) / 86400000) + 1;
+                    summary.textContent = days > 0
+                        ? `Trip length: ${days} day${days === 1 ? '' : 's'} (maximum 180).`
+                        : 'End date must be on or after start date.';
+                } else if (summary) {
+                    summary.textContent = 'Trip length is calculated from these dates.';
+                }
+            }
+
+            mode.addEventListener('change', update);
+            if (start) start.addEventListener('change', update);
+            if (end) end.addEventListener('change', update);
+            update();
+        })();
+
         (function () {
             const countryCurrency = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.CountryCurrencyMap));
             const originInput = document.getElementById('OriginCountry');
@@ -537,7 +810,11 @@
             if (!btn || !el) return;
             btn.addEventListener('click', async () => {
                 try {
-                    await navigator.clipboard.writeText(el.innerText);
+                    const copy = el.cloneNode(true);
+                    copy.querySelectorAll('input[type="hidden"], button').forEach(node => node.remove());
+                    copy.querySelectorAll('input').forEach(input =>
+                        input.replaceWith(document.createTextNode(input.value)));
+                    await navigator.clipboard.writeText(copy.innerText);
                     const original = btn.textContent;
                     btn.textContent = 'Copied!';
                     setTimeout(() => (btn.textContent = original), 1500);
@@ -578,7 +855,7 @@
                 if (typeof form.checkValidity === 'function' && !form.checkValidity()) return;
                 btn.disabled = true;
                 spinner.classList.remove('d-none');
-                label.textContent = 'Planning your trip…';
+                label.textContent = 'Aria is sketching your first draft…';
             });
 
             // Native form reset only restores HTML defaults — it does not fire input/change
@@ -587,7 +864,7 @@
             // clear free-text textareas + the dynamic checkbox lists explicitly.
             form.addEventListener('reset', () => {
                 setTimeout(() => {
-                    ['OriginCountry', 'DestinationCountry', 'IsFirstVisit'].forEach(id => {
+                    ['OriginCountry', 'DestinationCountry', 'IsFirstVisit', 'tripDateMode'].forEach(id => {
                         const el = document.getElementById(id);
                         if (!el) return;
                         el.dispatchEvent(new Event('input', { bubbles: true }));
@@ -596,7 +873,7 @@
                     // Re-enable the submit button in case it was left disabled mid-flight.
                     btn.disabled = false;
                     spinner.classList.add('d-none');
-                    label.innerHTML = '<i class="bi bi-magic me-1"></i> Plan my trip';
+                    label.innerHTML = '<i class="bi bi-stars me-1"></i> Ask Aria for a first draft';
                 }, 0);
             });
         })();
@@ -714,21 +991,65 @@
                 const set = new Set(values || []);
                 document.querySelectorAll('input[type="checkbox"][name="' + name + '"]').forEach(cb => {
                     cb.checked = set.has(cb.value);
+                    cb.dispatchEvent(new Event('change', { bubbles: true }));
                 });
+            }
+            function formatDate(date) {
+                const year = date.getFullYear();
+                const month = String(date.getMonth() + 1).padStart(2, '0');
+                const day = String(date.getDate()).padStart(2, '0');
+                return `${year}-${month}-${day}`;
+            }
+            function setFlexibleDateWindow(travelMonth) {
+                const first = new Date();
+                first.setDate(first.getDate() + 30);
+                const monthNames = [
+                    'January', 'February', 'March', 'April', 'May', 'June',
+                    'July', 'August', 'September', 'October', 'November', 'December'
+                ];
+                const monthIndex = monthNames.findIndex(name =>
+                    name.toLowerCase() === (travelMonth || '').toLowerCase());
+                if (monthIndex >= 0 && first.getMonth() !== monthIndex) {
+                    const year = first.getFullYear() + (monthIndex < first.getMonth() ? 1 : 0);
+                    first.setFullYear(year, monthIndex, 1);
+                }
+                const last = new Date(first);
+                last.setDate(last.getDate() + 14);
+                if (monthIndex >= 0 && last.getMonth() !== monthIndex) {
+                    last.setMonth(monthIndex + 1, 0);
+                }
+                setValue('Input.DateMode', 'Flexible');
+                setValue('Input.EarliestDepartureDate', formatDate(first));
+                setValue('Input.LatestDepartureDate', formatDate(last));
             }
             function applyPreset(p) {
                 if (!p) return;
                 if (p.OriginCountry) setValue('Input.OriginCountry', p.OriginCountry);
                 if (p.DestinationCountry) setValue('Input.DestinationCountry', p.DestinationCountry);
-                if (p.Travelers != null) setValue('Input.Travelers', p.Travelers);
+                setValue('Input.Adults', p.Adults != null ? p.Adults : (p.Travelers != null ? p.Travelers : 1));
+                setValue('Input.Children', p.Children != null ? p.Children : 0);
                 if (p.Days != null) setValue('Input.Days', p.Days);
-                if (p.TravelMonth) setValue('Input.TravelMonth', p.TravelMonth);
+                if (p.DateMode === 'Exact' && p.StartDate && p.EndDate) {
+                    setValue('Input.DateMode', 'Exact');
+                    setValue('Input.StartDate', p.StartDate);
+                    setValue('Input.EndDate', p.EndDate);
+                } else {
+                    setFlexibleDateWindow(p.TravelMonth);
+                }
+                if (p.DepartureLocation) setValue('Input.DepartureLocation', p.DepartureLocation);
                 if (p.Budget != null) setValue('Input.Budget', p.Budget);
                 if (p.AccommodationTier) setValue('Input.AccommodationTier', p.AccommodationTier);
                 if (p.Pace) setValue('Input.Pace', p.Pace);
                 if (p.TravelTypes) setChecked('Input.TravelTypes', p.TravelTypes);
                 if (p.DietaryPreferences) setChecked('Input.DietaryPreferences', p.DietaryPreferences);
+                if (p.FoodAllergies) setChecked('Input.FoodAllergies', p.FoodAllergies);
                 if (p.AvoidInterests) setChecked('Input.AvoidInterests', p.AvoidInterests);
+                if (p.DestinationStops) {
+                    p.DestinationStops.slice(0, 5).forEach((stop, index) =>
+                        setValue(`Input.DestinationStops[${index}]`, stop));
+                }
+                const dateMode = document.getElementById('tripDateMode');
+                if (dateMode) dateMode.dispatchEvent(new Event('change', { bubbles: true }));
                 document.getElementById('planTripForm')
                     .scrollIntoView({ behavior: 'smooth', block: 'start' });
             }
@@ -742,7 +1063,7 @@
                 tryBtn.addEventListener('click', () => {
                     applyPreset({
                         OriginCountry: 'United States', DestinationCountry: 'Portugal',
-                        Travelers: 2, Days: 8, TravelMonth: 'October', Budget: 4500,
+                        Adults: 2, Children: 0, Days: 8, Budget: 4500,
                         AccommodationTier: 'Mid-range (3-star)', Pace: 'Balanced',
                         TravelTypes: ['Foodie', 'Cultural', 'Relaxation']
                     });

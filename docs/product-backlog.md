@@ -170,6 +170,17 @@ Product decisions captured: six months is represented as **180 days**. The exist
 - Saved preferences are applied only with user control and are not inferred as permanent facts without confirmation.
 - Measure whether feedback improves plan acceptance and reduces repeated edits.
 
+## P1 implementation status
+
+| Item | Status | Notes |
+|---|---|---|
+| ARIA-07 | Implemented | Added exact dates with year or a flexible departure window, departure airport/city, adult/child counts, and up to five ordered city/region stops while retaining country-level quick start. Stops are scoped to the selected destination country. |
+| ARIA-08 | Implemented | Separated food allergies from preferences and added free-text accessibility needs. Prompts and UI warn that compatibility is not verified without independent sources. |
+| ARIA-09 | Implemented | Added structured day cards with activity timing, duration, location, travel-time and cost estimates; remove/reorder/replace controls recalculate budgets. Replacements clear old estimates. Route overview is text-only; edits are temporary and not saved. |
+| ARIA-10 | Deferred by product decision | Save/resume/share remains out of scope until storage, authentication/access, and retention/deletion policies are selected. |
+
+P1 defaults selected: no map or travel-data provider; no names or exact child ages; replacing an activity clears its timing, location, travel-time, and cost estimates; unknown estimates remain unknown.
+
 ## Implementation plan
 
 ### Phase 0 — Discovery and guardrails

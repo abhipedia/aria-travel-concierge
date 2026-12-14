@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Globalization;
 
 namespace TripPlannerV1.Services;
 
@@ -41,7 +42,7 @@ public sealed class TripPlanParser : ITripPlanParser
             return TripPlanParseResult.Fail("The AI response was not valid structured plan data. Please try again.");
         }
 
-        if (draft is null || draft.SchemaVersion != 1)
+        if (draft is null || draft.SchemaVersion != 2)
         {
             return TripPlanParseResult.Fail("The AI response used an unsupported plan format. Please try again.");
         }
@@ -65,8 +66,22 @@ public sealed class TripPlanParser : ITripPlanParser
                 string.IsNullOrWhiteSpace(day.Theme) ||
                 day.Theme.Length > 160 ||
                 day.Activities is null ||
-                day.Activities.Count is < 1 or > 2 ||
-                day.Activities.Any(activity => string.IsNullOrWhiteSpace(activity) || activity.Length > 300))
+                day.Activities.Count is < 1 or > 3 ||
+                day.Activities.Any(activity =>
+                    activity is null ||
+                    string.IsNullOrWhiteSpace(activity.Description) ||
+                    activity.Description.Length > 300 ||
+                    activity.Location?.Length > 120 ||
+                    (activity.StartTime is not null &&
+                     !TimeOnly.TryParseExact(
+                         activity.StartTime,
+                         "HH:mm",
+                         CultureInfo.InvariantCulture,
+                         DateTimeStyles.None,
+                         out _)) ||
+                    activity.DurationMinutes is < 1 or > 720 ||
+                    activity.TravelTimeMinutes is < 0 or > 720 ||
+                    activity.EstimatedCost < 0))
             {
                 return TripPlanParseResult.Fail("The AI response included an incomplete or invalid itinerary day. Please try again.");
             }
@@ -122,39 +137,52 @@ public sealed class TripPlanParser : ITripPlanParser
             return TripPlanParseResult.Fail("The AI response included an invalid source link. Please try again.");
         }
 
+        var activityEstimates = days
+            .SelectMany(day => day.Activities)
+            .Select(activity => activity.EstimatedCost)
+            .ToArray();
+        decimal? activityTotal = null;
+        decimal? subtotal = null;
+        decimal? buffer = null;
+        decimal? total = null;
+
         var estimates = new[]
         {
             draft.Costs.Flights,
             draft.Costs.Accommodation,
             draft.Costs.Food,
             draft.Costs.LocalTransport,
-            draft.Costs.Activities,
         };
         if (estimates.Any(amount => amount < 0))
         {
             return TripPlanParseResult.Fail("The AI response included an invalid negative cost. Please try again.");
         }
 
-        decimal? subtotal = null;
-        decimal? buffer = null;
-        decimal? total = null;
-        if (estimates.All(amount => amount.HasValue))
+        try
         {
-            try
+            if (activityEstimates.All(amount => amount.HasValue))
             {
-                subtotal = estimates.Sum(amount =>
+                activityTotal = activityEstimates.Sum(amount =>
+                    decimal.Round(amount.GetValueOrDefault(), 2, MidpointRounding.AwayFromZero));
+            }
+
+            var allEstimates = estimates.Append(activityTotal).ToArray();
+            if (allEstimates.All(amount => amount.HasValue))
+            {
+                subtotal = allEstimates.Sum(amount =>
                     decimal.Round(amount.GetValueOrDefault(), 2, MidpointRounding.AwayFromZero));
                 if (subtotal == 0m)
                 {
                     return TripPlanParseResult.Fail("The AI response did not provide a usable cost estimate. Please try again.");
                 }
+
                 buffer = decimal.Round(subtotal.Value * 0.10m, 2, MidpointRounding.AwayFromZero);
                 total = subtotal.Value + buffer.Value;
             }
-            catch (OverflowException)
-            {
-                return TripPlanParseResult.Fail("The AI response included costs outside the supported numeric range. Please try again.");
-            }
+        }
+        catch (OverflowException)
+        {
+            return TripPlanParseResult.Fail("The AI response included costs outside the supported numeric range. Please try again.");
         }
 
         var costs = new TripPlanCostBreakdown(
@@ -162,7 +190,7 @@ public sealed class TripPlanParser : ITripPlanParser
             Round(draft.Costs.Accommodation),
             Round(draft.Costs.Food),
             Round(draft.Costs.LocalTransport),
-            Round(draft.Costs.Activities),
+            Round(activityTotal),
             subtotal,
             buffer,
             total,
@@ -178,7 +206,7 @@ public sealed class TripPlanParser : ITripPlanParser
             assumptions,
             sources,
             currency,
-            costs));
+            costs), draft);
     }
 
     private static decimal? Round(decimal? amount) =>
