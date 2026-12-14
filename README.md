@@ -22,6 +22,8 @@ your choice of **OpenAI** or **Anthropic (Claude)**.
 - **Quick-start presets** — one-click trip ideas (Romantic Italy, Family Japan,
   Solo Thailand, Foodie France, Kiwi Adventure, Dubai Luxe) and a "Try an example"
   button.
+- **No-key sample preview** — view a clearly labeled illustrative itinerary in the
+  production results layout without configuring an AI provider or sending trip data.
 - **Structured and validated plans** — provider responses must match a versioned JSON
   contract and include every requested day before they are shown. Day cards include
   activity timing, duration, location, travel-time estimates, and per-activity costs
