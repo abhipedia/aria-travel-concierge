@@ -1,13 +1,8 @@
 # ✈️ Trip Planner — meet **Aria**, your AI travel concierge
 
-A polished ASP.NET Core **Razor Pages** app (.NET 10) that turns a short form into a
-budget-aware, beautifully-paced travel itinerary, written in the voice of *Aria* — an
-elite private travel concierge persona. Powered by your choice of **OpenAI** or
-**Anthropic (Claude)**.
-
-> _"Tell Aria a few things about your trip and she'll craft a budget-aware,
-> beautifully-paced itinerary — complete with a signature wow moment, insider
-> tradecraft, and the kind of details a great concierge whispers in your ear."_
+A polished ASP.NET Core **Razor Pages** app (.NET 10) that turns trip preferences into
+a structured itinerary outline. Aria is an AI travel-planning assistant powered by
+your choice of **OpenAI** or **Anthropic (Claude)**.
 
 ---
 
@@ -25,13 +20,21 @@ elite private travel concierge persona. Powered by your choice of **OpenAI** or
 - **Quick-start presets** — one-click trip ideas (Romantic Italy, Family Japan,
   Solo Thailand, Foodie France, Kiwi Adventure, Dubai Luxe) and a "Try an example"
   button.
-- **Concierge-grade prompt** — a richly structured prompt with 15+ hard requirements
-  plus a strict **OUTPUT CONTRACT** so the response format is consistent across runs.
+- **Structured and validated plans** — provider responses must match a versioned JSON
+  contract and include every requested day before they are shown.
+- **Calculated budget check** — the app totals model-estimated flights, accommodation,
+  food, local transport, and activities, then adds a 10% buffer and compares the total
+  with the all-in budget. Missing estimates are shown as unknown; over-budget plans
+  are flagged rather than presented as feasible.
+- **Clear estimate status** — no live travel-data provider is currently configured.
+  Recommendations and prices are AI-generated and must be independently verified.
+- **Provider usage telemetry** — records provider/model, request and schema-validation
+  outcomes, duration, and provider-reported token counts without logging trip text or API keys.
 - **Multi-provider AI client** — OpenAI Chat Completions or Anthropic Messages,
-  switchable via configuration. Provider-aware key validation, robust response
-  parsing, friendly error messages.
+  switchable via configuration. Provider-aware key validation, truncation detection,
+  response-size limits, and user-safe error messages.
 - **Production niceties** — `/health` endpoint, per-IP rate limiting (20/min),
-  privacy disclaimer, copy / print / "plan another" actions, Dockerfile.
+  AI/privacy disclosure, copy / print / "plan another" actions, Dockerfile.
 
 ---
 
@@ -46,6 +49,7 @@ elite private travel concierge persona. Powered by your choice of **OpenAI** or
 | Configuration | `IOptions<AiOptions>` bound to the `Ai` section, user-secrets in dev |
 | Rate limiting | `Microsoft.AspNetCore.RateLimiting` (FixedWindow, per-IP) |
 | Health checks | `Microsoft.Extensions.Diagnostics.HealthChecks` (`/health`) |
+| Tests | xUnit unit tests for plan validation, budget calculations, and truncated provider responses |
 | Hosting | Self-hosted Kestrel · Docker (multi-stage `Dockerfile`) |
 
 ---
@@ -150,8 +154,25 @@ Bound to the `Ai` section via `IOptions<AiOptions>`:
 | `Ai:Provider` | string | `"OpenAI"` | `"OpenAI"` / `"GPT"` or `"Anthropic"` / `"Claude"` (case-insensitive) |
 | `Ai:ApiKey` | string | — | Provider API key. **Never commit this.** Use user-secrets / env vars. |
 | `Ai:Model` | string | provider default | OpenAI: `gpt-4o-mini`. Anthropic: `claude-3-5-sonnet-latest` |
-| `Ai:MaxTokens` | int | `4096` | Max tokens for the response. |
+| `Ai:MaxTokens` | int | `4096` | Response token cap. Valid range: 256–4096. |
+| `Ai:MaxPromptCharacters` | int | `30000` | Prompt length cap. Valid range: 1024–30000 characters. |
 | `Ai:Temperature` | double | `0.7` | Sampling temperature, 0.0 – 2.0. |
+
+### Trust, estimates, and privacy
+
+- Aria does not claim firsthand experience, private relationships, or source verification.
+- No independent travel-data sources are connected by default. AI-generated facts,
+  travel advice, and prices are **not verified**; confirm current requirements,
+  availability, opening hours, safety guidance, and prices before acting.
+- The all-in budget covers the whole party and includes international flights,
+  accommodation, food, local transport, activities, and a 10% buffer. The buffer is
+  calculated by the app and included within the entered maximum.
+- Trip submissions are sent to the configured AI provider. Aria does not persist trip
+  submissions in application storage; provider processing and retention are governed
+  by that provider's terms and settings. Operational logs exclude trip text and API keys.
+- Trip length is limited to 180 days. A response that is truncated or fails validation
+  is not displayed as a complete itinerary.
+- Review privacy and provider terms for your jurisdiction before public deployment.
 
 ---
 
@@ -174,11 +195,11 @@ Open <http://localhost:8080>.
 
 | Symptom | Likely cause / fix |
 |---|---|
-| `Ai:ApiKey is NOT configured` warning at startup | Run `dotnet user-secrets set Ai:ApiKey "..."` in the `TripPlannerV1` folder. |
+| AI planning is unavailable | Check that `Ai:Provider` and `Ai:ApiKey` are configured with `dotnet user-secrets` in the `TripPlannerV1` folder; inspect server logs for provider/configuration details. |
 | `Ai:ApiKey looks too short …` | You pasted a placeholder. Replace with the real key. |
 | `Ai:ApiKey does not look like an Anthropic key` | Either the key isn't from Anthropic, or `Ai:Provider` is set wrong. |
 | OpenAI returns `401` | A `Bearer ` prefix or stray quotes around the key. Re-set the secret cleanly. |
-| Anthropic response truncated | Raise `Ai:MaxTokens` (default 4096). |
+| A plan exceeds the response limit | The app rejects truncated output rather than showing an incomplete plan. Try fewer days or reduce trip details. `Ai:MaxTokens` cannot exceed 4096. |
 | Port already in use | `dotnet run --urls "https://localhost:7080;http://localhost:7081"` |
 
 ---

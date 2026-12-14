@@ -46,9 +46,21 @@
     </main>
 
     <footer class="app-footer">
-        <div class="container d-flex flex-wrap justify-content-between align-items-center gap-2">
-            <span>&copy; @DateTime.UtcNow.Year Aria · crafted with ✈️ &amp; ☕</span>
-            <span class="small text-muted">Powered by your favorite LLM · No data stored.</span>
+        <div class="container">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <span>&copy; @DateTime.UtcNow.Year Aria · AI trip planning</span>
+                <span class="small text-muted">Recommendations and prices are not independently verified.</span>
+            </div>
+            <details id="privacyNotice" class="small mt-3">
+                <summary>AI use and privacy</summary>
+                <p class="mt-2 mb-0">
+                    Trip submissions—including origin and destination, group size, trip length, budget, preferences,
+                    and free-text constraints—are sent to the configured AI provider to generate a plan.
+                    Aria does not persist trip submissions in application storage. The provider's processing and
+                    retention are governed by its terms and settings. Operational logs contain provider/model,
+                    outcome, duration, and token usage, not trip text or API keys. Avoid entering sensitive personal data.
+                </p>
+            </details>
         </div>
     </footer>
 

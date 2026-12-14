@@ -4,14 +4,18 @@
     ViewData["Title"] = "Plan a trip";
 }
 
+@functions {
+    public static string FormatCost(decimal? amount, string currency) =>
+        amount.HasValue ? $"{amount.Value:N2} {currency}" : "Not estimated";
+}
+
 <div class="container">
     <section class="hero">
         <span class="hero-eyebrow"><i class="bi bi-stars"></i> Meet Aria</span>
         <h1>Where to next?</h1>
         <p class="lead">
-            Tell Aria a few things about your trip and she'll craft a budget-aware,
-            beautifully-paced itinerary — complete with a signature wow moment, insider
-            tradecraft, and the kind of details a great concierge whispers in your ear.
+            Share your preferences and constraints to get a structured trip outline with
+            clearly labeled AI-generated estimates and a calculated budget check.
         </p>
     </section>
 
@@ -29,7 +33,7 @@
                 </div>
             }
 
-            @if (!string.IsNullOrEmpty(Model.AiResponse))
+            @if (Model.Plan is not null)
             {
                 <div class="card plan-card mb-4">
                     <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
@@ -44,8 +48,89 @@
                             <a class="btn btn-sm btn-light" href="#planTripForm" id="planAnotherBtn"><i class="bi bi-arrow-counterclockwise me-1"></i>Plan another</a>
                         </span>
                     </div>
-                    <div class="card-body">
-                        <pre id="aiPlanText" class="mb-0">@Model.AiResponse</pre>
+                    <div class="card-body" id="aiPlanText">
+                        <div class="alert alert-warning" role="note">
+                            AI-generated suggestions and cost estimates are not independently verified.
+                            Confirm prices, entry rules, opening hours, availability, and safety information before booking or travel.
+                            @if (!Model.HasIndependentSources)
+                            {
+                                <span>No independent travel-data sources are currently connected.</span>
+                            }
+                        </div>
+                        <h2 class="h4">Trip overview</h2>
+                        <p>@Model.Plan.Summary</p>
+
+                        <h2 class="h4 mt-4">Budget estimate (@Model.Plan.Currency)</h2>
+                        <p class="small text-muted">Amounts are estimates for the whole party. The 10% buffer is included within the all-in budget.</p>
+                        <div class="table-responsive">
+                            <table class="table table-sm">
+                                <thead>
+                                    <tr><th scope="col">Category</th><th scope="col">Estimated total</th></tr>
+                                </thead>
+                                <tbody>
+                                    <tr><th scope="row">Flights</th><td>@FormatCost(Model.Plan.Costs.Flights, Model.Plan.Currency)</td></tr>
+                                    <tr><th scope="row">Accommodation</th><td>@FormatCost(Model.Plan.Costs.Accommodation, Model.Plan.Currency)</td></tr>
+                                    <tr><th scope="row">Food</th><td>@FormatCost(Model.Plan.Costs.Food, Model.Plan.Currency)</td></tr>
+                                    <tr><th scope="row">Local transport</th><td>@FormatCost(Model.Plan.Costs.LocalTransport, Model.Plan.Currency)</td></tr>
+                                    <tr><th scope="row">Activities</th><td>@FormatCost(Model.Plan.Costs.Activities, Model.Plan.Currency)</td></tr>
+                                    <tr><th scope="row">Subtotal</th><td>@FormatCost(Model.Plan.Costs.Subtotal, Model.Plan.Currency)</td></tr>
+                                    <tr><th scope="row">10% buffer</th><td>@FormatCost(Model.Plan.Costs.Buffer, Model.Plan.Currency)</td></tr>
+                                    <tr class="fw-bold"><th scope="row">Estimated total</th><td>@FormatCost(Model.Plan.Costs.Total, Model.Plan.Currency)</td></tr>
+                                </tbody>
+                            </table>
+                        </div>
+                        @if (Model.Plan.Costs.WithinBudget == true)
+                        {
+                            <p class="text-success"><strong>Estimated total is within the stated budget.</strong> This is not a live quote.</p>
+                        }
+                        else if (Model.Plan.Costs.WithinBudget == false)
+                        {
+                            <p class="text-danger"><strong>Estimated total exceeds the stated budget.</strong> Adjust the trip or budget before relying on this plan.</p>
+                        }
+                        else
+                        {
+                            <p class="text-warning"><strong>Budget fit could not be calculated</strong> because one or more cost categories were not estimated.</p>
+                        }
+
+                        <h2 class="h4 mt-4">Day-by-day outline</h2>
+                        @foreach (var day in Model.Plan.Days)
+                        {
+                            <section class="mb-3">
+                                <h3 class="h5">Day @day.DayNumber — @day.Theme</h3>
+                                <ul>
+                                    @foreach (var activity in day.Activities)
+                                    {
+                                        <li>@activity</li>
+                                    }
+                                </ul>
+                            </section>
+                        }
+
+                        @if (Model.Plan.Assumptions.Count > 0)
+                        {
+                            <h2 class="h4 mt-4">Assumptions</h2>
+                            <ul>
+                                @foreach (var assumption in Model.Plan.Assumptions)
+                                {
+                                    <li>@assumption</li>
+                                }
+                            </ul>
+                        }
+
+                        @if (Model.Plan.Sources.Count > 0)
+                        {
+                            <h2 class="h4 mt-4">Verified source facts</h2>
+                            <ul>
+                                @foreach (var source in Model.Plan.Sources)
+                                {
+                                    <li>
+                                        @source.Category: @source.Content
+                                        — <a href="@source.Url" target="_blank" rel="noopener noreferrer">@source.SourceName</a>
+                                        (checked @source.LastCheckedUtc.ToString("yyyy-MM-dd"))
+                                    </li>
+                                }
+                            </ul>
+                        }
                     </div>
                 </div>
             }
@@ -54,27 +139,8 @@
                 <div class="alert alert-warning d-flex align-items-start gap-2" role="alert">
                     <i class="bi bi-exclamation-triangle fs-5"></i>
                     <div>
-                        <strong>Aria couldn't reach the AI just now.</strong>
+                        <strong>Aria couldn't produce a complete plan.</strong>
                         <div class="small mt-1">@Model.AiError</div>
-                        <div class="small mt-1">No worries — copy the prompt below and paste it into ChatGPT, Claude or Gemini to get the same plan.</div>
-                    </div>
-                </div>
-            }
-
-            @if (!string.IsNullOrEmpty(Model.GeneratedPrompt))
-            {
-                <div class="card aria-card mb-4">
-                    <div class="card-header d-flex justify-content-between align-items-center">
-                        <span><i class="bi bi-magic me-1"></i> The prompt Aria used</span>
-                        <button type="button" class="btn btn-sm btn-outline-secondary" id="copyPromptBtn">
-                            <i class="bi bi-clipboard me-1"></i>Copy prompt
-                        </button>
-                    </div>
-                    <div class="card-body">
-                        <p class="text-muted small mb-2">
-                            Want a second opinion? Paste this prompt into any LLM for an alternate take on your itinerary.
-                        </p>
-                        <textarea id="generatedPrompt" class="form-control" rows="10" readonly>@Model.GeneratedPrompt</textarea>
                     </div>
                 </div>
             }
@@ -103,7 +169,7 @@
                         <span class="how-step-num">3</span>
                         <div>
                             <strong>Get a bespoke itinerary</strong>
-                            <p>In ~20 seconds, ready to share or print.</p>
+                            <p>Aria checks the response before showing a complete plan.</p>
                         </div>
                     </div>
                 </section>
@@ -214,7 +280,7 @@
 
                         <div class="col-md-4 mb-3">
                             <label asp-for="Input.Days" class="form-label">Trip length (days)</label>
-                            <input asp-for="Input.Days" type="number" min="1" max="365" class="form-control" />
+                            <input asp-for="Input.Days" type="number" min="1" max="180" class="form-control" />
                             <span asp-validation-for="Input.Days" class="text-danger small"></span>
                         </div>
 
@@ -466,23 +532,6 @@
         })();
 
         (function () {
-            const btn = document.getElementById('copyPromptBtn');
-            const ta = document.getElementById('generatedPrompt');
-            if (!btn || !ta) return;
-            btn.addEventListener('click', async () => {
-                try {
-                    await navigator.clipboard.writeText(ta.value);
-                    const original = btn.textContent;
-                    btn.textContent = 'Copied!';
-                    setTimeout(() => (btn.textContent = original), 1500);
-                } catch {
-                    ta.select();
-                    document.execCommand('copy');
-                }
-            });
-        })();
-
-        (function () {
             const btn = document.getElementById('copyPlanBtn');
             const el = document.getElementById('aiPlanText');
             if (!btn || !el) return;
@@ -500,7 +549,7 @@
         (function () {
             const results = document.getElementById('results');
             if (!results) return;
-            const hasOutput = @((!string.IsNullOrEmpty(Model.AiResponse) || !string.IsNullOrEmpty(Model.AiError) || !string.IsNullOrEmpty(Model.GeneratedPrompt)) ? "true" : "false");
+            const hasOutput = @((Model.Plan is not null || !string.IsNullOrEmpty(Model.AiError)) ? "true" : "false");
             if (hasOutput) {
                 results.scrollIntoView({ behavior: 'smooth', block: 'start' });
             }
