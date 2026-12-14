@@ -11,28 +11,37 @@ public class PlanTripModel : PageModel
     private readonly IAiClient _aiClient;
     private readonly ICountryCurrencyService _countries;
     private readonly IDestinationPlacesService _places;
+    private readonly ITravelFactProvider _travelFacts;
+    private readonly ITripPlanParser _planParser;
+    private readonly ILogger<PlanTripModel> _logger;
 
     public PlanTripModel(
         ITripPromptBuilder promptBuilder,
         IAiClient aiClient,
         ICountryCurrencyService countries,
-        IDestinationPlacesService places)
+        IDestinationPlacesService places,
+        ITravelFactProvider travelFacts,
+        ITripPlanParser planParser,
+        ILogger<PlanTripModel> logger)
     {
         _promptBuilder = promptBuilder;
         _aiClient = aiClient;
         _countries = countries;
         _places = places;
+        _travelFacts = travelFacts;
+        _planParser = planParser;
+        _logger = logger;
     }
 
     [BindProperty]
     public TripInput Input { get; set; } = new();
 
     public string? ResultMessage { get; set; }
-    public string? GeneratedPrompt { get; set; }
-    public string? AiResponse { get; set; }
     public string? AiError { get; set; }
     public string? AiProvider { get; set; }
     public string? AiModel { get; set; }
+    public ValidatedTripPlan? Plan { get; set; }
+    public bool HasIndependentSources { get; set; }
 
     public IReadOnlyList<string> Countries => _countries.Countries;
     public IReadOnlyDictionary<string, string> CountryCurrencyMap => _countries.Map;
@@ -96,9 +105,24 @@ public class PlanTripModel : PageModel
 
     public async Task<IActionResult> OnPostAsync(CancellationToken cancellationToken)
     {
-        // Cross-field: destination must differ from origin.
-        if (!string.IsNullOrWhiteSpace(Input.OriginCountry) &&
-            string.Equals(Input.OriginCountry?.Trim(), Input.DestinationCountry?.Trim(), StringComparison.OrdinalIgnoreCase))
+        var origin = Countries.FirstOrDefault(country =>
+            string.Equals(country, Input.OriginCountry?.Trim(), StringComparison.OrdinalIgnoreCase));
+        var destination = Countries.FirstOrDefault(country =>
+            string.Equals(country, Input.DestinationCountry?.Trim(), StringComparison.OrdinalIgnoreCase));
+
+        if (origin is null && !string.IsNullOrWhiteSpace(Input.OriginCountry))
+        {
+            ModelState.AddModelError(nameof(Input) + "." + nameof(TripInput.OriginCountry),
+                "Choose an origin country from the list.");
+        }
+        if (destination is null && !string.IsNullOrWhiteSpace(Input.DestinationCountry))
+        {
+            ModelState.AddModelError(nameof(Input) + "." + nameof(TripInput.DestinationCountry),
+                "Choose a destination country from the list.");
+        }
+
+        if (origin is not null &&
+            string.Equals(origin, destination, StringComparison.OrdinalIgnoreCase))
         {
             ModelState.AddModelError(nameof(Input) + "." + nameof(TripInput.DestinationCountry),
                 "Destination country must be different from the origin country.");
@@ -109,7 +133,15 @@ public class PlanTripModel : PageModel
             return Page();
         }
 
-        var currency = _countries.GetCurrency(Input.OriginCountry) ?? "your local currency";
+        Input.OriginCountry = origin;
+        Input.DestinationCountry = destination;
+        var currency = _countries.GetCurrency(origin);
+        if (currency is null)
+        {
+            ModelState.AddModelError(nameof(Input) + "." + nameof(TripInput.OriginCountry),
+                "A home currency could not be determined for the selected country.");
+            return Page();
+        }
 
         // Combine the checkbox-selected visited places with any free-text additions
         // (comma-separated). Only honored when the traveler is NOT a first-time visitor.
@@ -152,9 +184,12 @@ public class PlanTripModel : PageModel
             ? string.Join(", ", Input.TravelTypes)
             : "general";
 
-        ResultMessage = $"Planning a {Input.Days}-day {travelTypes} trip for {Input.Travelers} traveler(s) from {Input.OriginCountry} to {Input.DestinationCountry} in {Input.TravelMonth} with a budget of {Input.Budget:N2} {currency} ({(Input.IsFirstVisit ? "first-time visitor" : "repeat visitor")}).";
+        var verifiedFacts = await _travelFacts.GetFactsAsync(new TravelFactQuery(
+            Input.OriginCountry!,
+            Input.DestinationCountry!,
+            Input.TravelMonth ?? "Flexible"), cancellationToken);
 
-        GeneratedPrompt = _promptBuilder.BuildPrompt(new TripPromptRequest(
+        var prompt = _promptBuilder.BuildPrompt(new TripPromptRequest(
             OriginCountry: Input.OriginCountry!,
             DestinationCountry: Input.DestinationCountry!,
             Budget: Input.Budget,
@@ -169,14 +204,47 @@ public class PlanTripModel : PageModel
             DietaryPreferences: Input.DietaryPreferences,
             AvoidInterests: Input.AvoidInterests,
             VisitedPlaces: visitedPlaces,
-            WantedPlaces: wantedPlaces));
+            WantedPlaces: wantedPlaces,
+            TrustedFacts: verifiedFacts));
 
-        var result = await _aiClient.CompleteAsync(GeneratedPrompt, cancellationToken);
+        var result = await _aiClient.CompleteAsync(prompt, cancellationToken);
         AiProvider = result.Provider;
         AiModel = result.Model;
         if (result.Success)
         {
-            AiResponse = result.Content;
+            var parsed = _planParser.Parse(
+                result.Content!,
+                Input.Days,
+                Input.Budget,
+                currency,
+                verifiedFacts);
+            if (parsed.Success)
+            {
+                Plan = parsed.Plan;
+                HasIndependentSources = Plan!.Sources.Count > 0;
+                _logger.LogInformation(
+                    "AI plan validated for {Provider}/{Model}: dayCount={DayCount}, sourceCount={SourceCount}, budgetStatus={BudgetStatus}",
+                    result.Provider,
+                    result.Model,
+                    Plan.Days.Count,
+                    Plan.Sources.Count,
+                    Plan.Costs.WithinBudget switch
+                    {
+                        true => "within-budget-estimate",
+                        false => "over-budget-estimate",
+                        null => "incomplete-estimate",
+                    });
+                ResultMessage = $"Your {Input.Days}-day {travelTypes} trip outline is ready. Review the estimates and assumptions below.";
+            }
+            else
+            {
+                AiError = parsed.Error;
+                _logger.LogWarning(
+                    "AI plan failed structured validation for {Provider}/{Model}: {ValidationError}",
+                    result.Provider,
+                    result.Model,
+                    parsed.Error);
+            }
         }
         else
         {
@@ -202,7 +270,7 @@ public class PlanTripModel : PageModel
         [Display(Name = "Total budget")]
         public decimal Budget { get; set; }
 
-        [Required, Range(1, 365, ErrorMessage = "Number of days must be between 1 and 365.")]
+        [Required, Range(1, 180, ErrorMessage = "Trip length must be between 1 and 180 days.")]
         [Display(Name = "Number of days")]
         public int Days { get; set; }
 
@@ -233,12 +301,14 @@ public class PlanTripModel : PageModel
         public List<string> VisitedPlaces { get; set; } = new();
 
         [Display(Name = "Other places you've visited (comma-separated)")]
+        [StringLength(1000)]
         public string? VisitedPlacesOther { get; set; }
 
         [Display(Name = "Must-sees you don't want to miss")]
         public List<string> WantedPlaces { get; set; } = new();
 
         [Display(Name = "Other places you'd like to include (comma-separated)")]
+        [StringLength(1000)]
         public string? WantedPlacesOther { get; set; }
     }
 }

@@ -8,9 +8,13 @@ builder.Services.AddRazorPages();
 builder.Services.AddSingleton<TripPlannerV1.Services.ICountryCurrencyService, TripPlannerV1.Services.CountryCurrencyService>();
 builder.Services.AddSingleton<TripPlannerV1.Services.IDestinationPlacesService, TripPlannerV1.Services.DestinationPlacesService>();
 builder.Services.AddSingleton<TripPlannerV1.Services.ITripPromptBuilder, TripPlannerV1.Services.TripPromptBuilder>();
+builder.Services.AddSingleton<TripPlannerV1.Services.ITripPlanParser, TripPlannerV1.Services.TripPlanParser>();
+builder.Services.AddSingleton<TripPlannerV1.Services.ITravelFactProvider, TripPlannerV1.Services.NoTravelFactProvider>();
 
 builder.Services.AddOptions<TripPlannerV1.Services.AiOptions>()
-    .Bind(builder.Configuration.GetSection(TripPlannerV1.Services.AiOptions.SectionName));
+    .Bind(builder.Configuration.GetSection(TripPlannerV1.Services.AiOptions.SectionName))
+    .ValidateDataAnnotations()
+    .ValidateOnStart();
 
 builder.Services.AddHttpClient<TripPlannerV1.Services.IAiClient, TripPlannerV1.Services.AiClient>(client =>
 {
@@ -40,19 +44,17 @@ builder.Services.AddRateLimiter(options =>
 
 var app = builder.Build();
 
-// Startup diagnostic: confirm whether the AI provider is configured. We never
-// log the key itself - just length + provider so misconfiguration is obvious.
+// Startup diagnostic: confirm whether the AI provider is configured without logging secrets.
 {
     var aiOpts = app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<TripPlannerV1.Services.AiOptions>>().Value;
-    var keyLen = (aiOpts.ApiKey ?? string.Empty).Trim().Length;
-    if (keyLen == 0)
+    if (!aiOpts.IsConfigured)
     {
         app.Logger.LogWarning("Ai:ApiKey is NOT configured. Set it via user-secrets or the Ai__ApiKey environment variable. AI calls will fail until this is fixed.");
     }
     else
     {
-        app.Logger.LogInformation("AI configured: provider={Provider} model={Model} keyLength={KeyLength}",
-            aiOpts.Provider, aiOpts.Model ?? "(default)", keyLen);
+        app.Logger.LogInformation("AI configured: provider={Provider} model={Model}",
+            aiOpts.Provider, aiOpts.Model ?? "(default)");
     }
 }
 
