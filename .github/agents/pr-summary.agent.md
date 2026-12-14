@@ -24,7 +24,7 @@ Describe the purpose and practical effect of the change. Emphasize outcomes rath
 
 ### Evidence
 
-List relevant verification and its observed outcome. State plainly when checks were not run or results are unavailable.
+List relevant verification and its observed outcome. State plainly when checks were not run or results are unavailable. Make test evidence understandable to a reader new to the project: distinguish tests added or changed by this PR from pre-existing tests, report counts and summarize the behaviors covered when known, and identify important areas not covered or not run. Check the diff and test sources before attributing tests to the PR; do not infer missing coverage or test counts.
 
 ### Merge risk
 
